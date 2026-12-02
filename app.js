@@ -2,7 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,updateProfile,signOut,GoogleAuthProvider,signInWithPopup} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc as fdoc,collection as fcol,getDoc,getDocs,setDoc,updateDoc,deleteDoc,onSnapshot as fsnap,query as fquery,orderBy as forder,limit as flimit} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {firebaseConfig,OWNER_EMAIL,ENV} from './firebase-config.js';
-const APP_VERSION='2.0.12022315';
+const APP_VERSION='2.0.12022340';
 
 
 const NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -741,6 +741,7 @@ function openPeople(){
       await addPeople(list);$('#pp_bulk').value='';prev()};
   }
   $('#panel').onclick=e=>{
+    const sg=e.target.closest('[data-psign]');if(sg){printSignSheet(sg.dataset.psign);return}
     const tc=e.target.closest('[data-trf]');if(tc){pplTraining=pplTraining&&trKey(pplTraining)===trKey(tc.dataset.trf)?'':tc.dataset.trf;$('#pp_tr').value=pplTraining;renderPeopleList();return}
     if(e.target.closest('#trAssign')){assignTraining(pplTraining);return}
     const ed=e.target.closest('[data-ped]');if(ed){const p=peopleList.find(x=>x.id===ed.dataset.ped);if(p){if(p.row&&pplCols)editPersonRow(p);else editPerson(p)}return}
@@ -846,15 +847,18 @@ function readPeopleXlsx(f){return (async()=>{
   const name=find(/^(full\s*)?name$|employee\s*name|^name\b|full\s*name/i);
   const fore=find(/fore\s*name|first\s*name|given/i),sur=find(/sur\s*name|last\s*name|family/i);
   const sap=find(/sap|badge|emp(loyee)?\.?\s*(no|number|id|#)|staff\s*(no|id)|pass\s*no|payroll/i);
-  const trade=find(/trade|role|job|occupation|position|craft|discipline|designation/i);
+  // a "Trade" column next to a "Duty" column: Trade is the DABS trade (Piping, Lifting…), Duty is what the person does
+  const duty=find(/duty|duties|role|job|occupation|position|designation|craft/i);
+  const grp=duty?find(/^\s*(dabs\s*)?trades?\s*(group)?\s*$|discipline/i):null;
+  const trade=grp?duty:find(/trade|role|job|occupation|position|craft|discipline|designation/i);
   const tr=best.cols.filter(h=>/train|course|qualif|cert|ticket|competen|card/i.test(h)&&h!==trade&&h!==sap);
   const people=best.rows.map(o=>{
     let nm=name?o[name]:'';if(!nm&&(fore||sur))nm=[o[fore]||'',o[sur]||''].join(' ').trim();
     let t=trade?o[trade]||'':'';if(normTrade(t)==='generaloperative'||/general\s*labou?rer/i.test(t))t=t||'General Operative';
     const trs=[];for(const h of tr){const v=o[h];if(!v||/^(no|n\/a|-|none|x)$/i.test(v))continue;
       if(/^(yes|y|✓|✔|true|valid)$/i.test(v))trs.push(h);else trs.push(...v.split(/[,;\n\/]+/).map(x=>x.trim()).filter(Boolean))}
-    return {name:nm,sap:sap?String(o[sap]||'').replace(/\.0$/,''):'',trade:t,trainings:[...new Set(trs)],row:o}}).filter(p=>p.name);
-  return {sheet:best.sheet,cols:best.cols,map:{name:name||[fore,sur].filter(Boolean).join(' + '),sap,trade,tr,fore:name?'':fore||'',sur:name?'':sur||''},people};
+    return {name:nm,sap:sap?String(o[sap]||'').replace(/\.0$/,''):'',trade:t,group:grp?String(o[grp]||'').trim():'',trainings:[...new Set(trs)],row:o}}).filter(p=>p.name);
+  return {sheet:best.sheet,cols:best.cols,map:{name:name||[fore,sur].filter(Boolean).join(' + '),sap,trade,group:grp||'',tr,fore:name?'':fore||'',sur:name?'':sur||''},people};
 })()}
 /* trainings of people already on the list follow them to the new list (matched by SAP no., then by name) */
 function carryTrainings(people){
@@ -867,11 +871,12 @@ function carryTrainings(people){
 }
 function previewPeopleXlsx(x,fileName){
   const carried=carryTrainings(x.people);const withTr=x.people.filter(p=>p.trainings.length).length;
-  const trades=new Map();for(const p of x.people){const k=p.trade||'No trade';trades.set(k,(trades.get(k)||0)+1)}
+  const trades=new Map();for(const p of x.people){const k=(x.map.group?p.group:p.trade)||'No trade';trades.set(k,(trades.get(k)||0)+1)}
   openView('pplXls',`<h3>New personnel list</h3>
     <p><strong>${x.people.length}</strong> people in <strong>${esc(fileName)}</strong>${x.sheet?' (sheet '+esc(x.sheet)+')':''}.</p>
     <div class="seen">Columns: ${x.cols.map(esc).join(' · ')}</div>
-    <p class="nc">Name: <b>${esc(x.map.name||'?')}</b> · SAP no.: <b>${esc(x.map.sap||'not found')}</b> · Trade: <b>${esc(x.map.trade||'not found')}</b><br>
+    <p class="nc">Name: <b>${esc(x.map.name||'?')}</b> · SAP no.: <b>${esc(x.map.sap||'not found')}</b> · ${x.map.group?`DABS trade: <b>${esc(x.map.group)}</b> · Duty: <b>${esc(x.map.trade)}</b>`:`Trade: <b>${esc(x.map.trade||'not found')}</b>`}<br>
+    ${x.map.group?'Each DAB sign-in sheet lists the people of its trade, with their duty.<br>':''}
     Trainings: ${x.map.tr.length?`from the file (${x.map.tr.map(esc).join(', ')})`:'not in the file'}${carried?` · <b>${carried}</b> ${carried===1?'person keeps their':'people keep their'} trainings from the current list`:''}</p>
     <div class="pplsum">${[...trades].sort((a,b)=>b[1]-a[1]).map(([t,n])=>`<span class="pchip"><b>${n}</b> ${esc(t)}</span>`).join('')}</div>
     ${peopleList.length?`<p class="err">This replaces the current list of <strong>${peopleList.length}</strong> people. Anyone not in the new file is taken off.</p>`:''}
@@ -883,9 +888,9 @@ function previewPeopleXlsx(x,fileName){
       for(const d of old.docs){await db.doc(P('people')+'/'+d.id).delete();if(++i%10===0)msg('Clearing the old list… '+i)}
       const now=Date.now();let k=0;const fresh=[];
       for(const p of x.people){const id='p'+(p.sap||hashStr(p.name+p.trade))+'_'+(k).toString(36);
-        const body={name:p.name,sap:p.sap||'',trade:p.trade||'',trainings:p.trainings,row:p.row,idx:k,active:true,addedAt:now,addedByName:myName(),src:fileName};
+        const body={name:p.name,sap:p.sap||'',trade:p.trade||'',group:p.group||'',trainings:p.trainings,row:p.row,idx:k,active:true,addedAt:now,addedByName:myName(),src:fileName};
         await db.doc(P('people')+'/'+id).set(body);fresh.push(Object.assign({id},body));if(++k%10===0)msg('Saving '+k+' / '+x.people.length+'…')}
-      const pc={cols:x.cols,name:x.map.name||'',sap:x.map.sap||'',trade:x.map.trade||'',tr:x.map.tr,fore:x.map.fore,sur:x.map.sur,fileName,at:now,byName:myName()};
+      const pc={cols:x.cols,name:x.map.name||'',sap:x.map.sap||'',trade:x.map.trade||'',group:x.map.group||'',tr:x.map.tr,fore:x.map.fore,sur:x.map.sur,fileName,at:now,byName:myName()};
       await db.doc(P('settings')+'/people').set(pc);
       peopleList=fresh;pplCols=pc;
       toast(x.people.length+' people loaded from '+fileName);openPeople()}
@@ -898,18 +903,31 @@ function renderPeopleTable(el){
   const chips=$('#trChips');if(chips)chips.innerHTML=trs.map(t=>`<button type="button" class="bchip pick" data-trf="${esc(t.name)}" aria-pressed="${!!tf&&trKey(tf)===trKey(t.name)}">${esc(t.name)} <b>${t.n}</b></button>`).join('')||'';
   const withTr=tf?peopleList.filter(p=>hasTraining(p,tf)).length:0;
   const bar=$('#trBar');if(bar)bar.innerHTML=tf?`<p><strong>${withTr}</strong> ${withTr===1?'person has':'people have'} <strong>${esc(tf)}</strong>.</p>${isAdmin?`<button class="btn alt" type="button" id="trAssign">Add ${esc(tf)} to people…</button>`:''}`:'';
-  const counts=new Map();for(const p of peopleList){const k=p.trade||'No trade';counts.set(k,(counts.get(k)||0)+1)}
+  const byGrp=true,grpCol=!!pplCols.group;const gOf=p=>(grpCol?p.group:p.trade)||'No trade';
+  const counts=new Map();for(const p of peopleList){const k=gOf(p);counts.set(k,(counts.get(k)||0)+1)}
   $('#pplSum').innerHTML=`<div class="pplTotal"><b>${peopleList.length}</b> people</div>`+[...counts].sort((a,b)=>a[0].localeCompare(b[0])).map(([t,n])=>`<span class="pchip"><b>${n}</b> ${esc(t)}</span>`).join('');
   const cols=pplCols.cols;const trInFile=(pplCols.tr||[]).length>0;
-  const list=peopleList.slice().sort((a,b)=>(a.idx??1e9)-(b.idx??1e9)||a.name.localeCompare(b.name))
+  const cmp=(a,b)=>String(a||'~').localeCompare(String(b||'~'),'en',{sensitivity:'base'});
+  const list=peopleList.slice().sort((a,b)=>cmp(gOf(a),gOf(b))||cmp(a.trade,b.trade)||cmp(a.name,b.name))
     .filter(p=>(!q||(Object.values(p.row||{}).join(' ')+' '+p.name+' '+p.sap+' '+p.trade+' '+(p.trainings||[]).join(' ')).toLowerCase().includes(q))&&(!tf||hasTraining(p,tf)));
   const trCol=(pplCols.tr||[]).length===1?pplCols.tr[0]:null;
   const cell=(p,h)=>{if(h===trCol)return (p.trainings||[]).join(', ');const v=(p.row||{})[h];
     if(!v){if(h===pplCols.name)return p.name;if(h===pplCols.sap)return p.sap;if(h===pplCols.trade)return p.trade}return v||''};
   el.innerHTML=`<div class="ptwrap"><table class="ptab"><thead><tr><th>#</th>${cols.map(h=>`<th>${esc(h)}</th>`).join('')}${trInFile?'':'<th>Trainings</th>'}${isAdmin?'<th></th>':''}</tr></thead><tbody>
-    ${list.map((p,i)=>`<tr id="pr-${p.id}"><td class="nc">${i+1}</td>${cols.map(h=>`<td>${esc(cell(p,h))}</td>`).join('')}${trInFile?'':`<td>${(p.trainings||[]).map(x=>`<span class="trt">${esc(x)}</span>`).join(' ')}</td>`}
+    ${list.map((p,i)=>`${byGrp&&(i===0||gOf(list[i-1])!==gOf(p))?`<tr class="pgrow"><td colspan="${cols.length+(trInFile?1:2)+(isAdmin?1:0)}"><span class="pgname">${esc(gOf(p))} <span class="nc">${counts.get(gOf(p))}</span></span><button class="link" type="button" data-psign="${esc(gOf(p))}">Sign-in sheet</button></td></tr>`:''}<tr id="pr-${p.id}"><td class="nc">${i+1}</td>${cols.map(h=>`<td>${esc(cell(p,h))}</td>`).join('')}${trInFile?'':`<td>${(p.trainings||[]).map(x=>`<span class="trt">${esc(x)}</span>`).join(' ')}</td>`}
       ${isAdmin?`<td class="pact"><button class="link" type="button" data-ped="${p.id}">Edit</button><button class="link danger" type="button" data-prm="${p.id}">Remove</button></td>`:''}</tr>`).join('')}
     </tbody></table></div>${list.length?'':`<p class="nc">${tf?'Nobody has '+esc(tf)+'.':'No match.'}</p>`}`;
+}
+/* one trade's people on the DAB sign-in sheet: name, SAP no., duty, signature */
+async function printSignSheet(g){
+  const grpCol=!!(pplCols&&pplCols.group);const gOf=p=>(grpCol?p.group:p.trade)||'No trade';
+  const cmp=(a,b)=>String(a||'').localeCompare(String(b||''),'en',{sensitivity:'base'});
+  const ps=peopleList.filter(p=>gOf(p)===g).sort((a,b)=>cmp(a.trade,b.trade)||cmp(a.name,b.name));
+  try{toast('Making the '+g+' sign-in sheet…');
+    const u8=await buildDabDocx([g],{signOnly:true,people:{[g]:ps}});
+    const d=cur&&cur.dateKey?cur.dateKey:new Date().toISOString().slice(0,10);
+    deliverFile(`Sign-in ${g} ${d}.docx`.replace(/[\\/:*?"<>|]+/g,'-'),u8,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',g+' sign-in sheet',openPeople)}
+  catch(e){toast('Could not make the sheet ('+(e.message||'error')+')')}
 }
 function editPersonRow(p){
   const cols=pplCols.cols;const row=Object.assign({},p.row||{});
@@ -930,9 +948,9 @@ function editPersonRow(p){
     cols.forEach((h,i)=>{const el=$('#pec_'+i);if(!el)return;const v=el.value.trim();if(v)row[h]=v;else delete row[h]});
     if((pplCols.tr||[]).length===1){const h=pplCols.tr[0];if(trs.length)row[h]=trs.join(', ');else delete row[h]}
     let name=pplCols.name&&row[pplCols.name]||((pplCols.fore||pplCols.sur)?[row[pplCols.fore]||'',row[pplCols.sur]||''].join(' ').trim():'')||p.name;
-    const sap=pplCols.sap?row[pplCols.sap]||'':p.sap,trade=pplCols.trade?row[pplCols.trade]||'':p.trade;
+    const sap=pplCols.sap?row[pplCols.sap]||'':p.sap,trade=pplCols.trade?row[pplCols.trade]||'':p.trade,group=pplCols.group?row[pplCols.group]||'':(p.group||'');
     if(!String(name).trim()){toast('Name cannot be empty');return}
-    const upd={name,sap,trade,row,trainings:trs,editedAt:Date.now(),editedByName:myName()};
+    const upd={name,sap,trade,group,row,trainings:trs,editedAt:Date.now(),editedByName:myName()};
     try{await db.doc(P('people')+'/'+p.id).update(upd);Object.assign(p,upd);toast('Saved');openPeople()}catch(err){toast('Not saved ('+(err.code||'error')+')')}};
 }
 
@@ -1266,9 +1284,15 @@ function saveBriefing(){
   clearTimeout(briefT);briefT=setTimeout(()=>{if(!cur||!canWrite||!brief)return;cur.briefing=brief;
     db.doc(P('nights')+'/'+cur.id).update({briefing:brief}).catch(()=>{})},800);
 }
+/* the trade a person is listed under in the personnel Excel (Piping, Lifting, Plating, Scaffolding, QC) */
+function grpKey(t){const s=String(t||'').toLowerCase().replace(/[^a-z]/g,'');if(!s)return '';
+  if(/^qc|quality/.test(s))return 'qc';if(/scaf/.test(s))return 'scaf';if(/plat/.test(s))return 'plat';if(/pip|weld|pwht/.test(s))return 'pip';if(/lift|rigg/.test(s))return 'lift';return s}
 function signers(T){
-  const want=briefMembers(T).flatMap(x=>settings.mapping[x]||[]).map(normTrade);
-  return peopleList.filter(p=>want.includes(normTrade(p.trade))).sort((a,b)=>want.indexOf(normTrade(a.trade))-want.indexOf(normTrade(b.trade))||a.name.localeCompare(b.name));
+  const ms=briefMembers(T);const keys=ms.map(grpKey);
+  const want=ms.flatMap(x=>settings.mapping[x]||[]).map(normTrade);
+  const cmp=(a,b)=>String(a||'').localeCompare(String(b||''),'en',{sensitivity:'base'});
+  const mine=p=>p.group?keys.includes(grpKey(p.group)):want.includes(normTrade(p.trade));
+  return peopleList.filter(mine).sort((a,b)=>cmp(a.trade,b.trade)||cmp(a.name,b.name));
 }
 function openBriefing(){
   if(!doc){toast('Load tonight\'s DABS first');return}
@@ -1314,7 +1338,7 @@ function openBriefing(){
 }
 function refreshBriefingPeople(){
   const el=$('#bf_sign');if(!el||!briefTrade)return;const ps=signers(briefTrade);
-  el.innerHTML=`<strong>Sign-in sheet: ${ps.length} ${ps.length===1?'person':'people'}</strong> <span class="nc">(${esc(briefMembers(briefTrade).flatMap(x=>settings.mapping[x]||[]).join(', ')||'no crafts set: Menu → Settings')})</span>`;
+  el.innerHTML=`<strong>Sign-in sheet: ${ps.length} ${ps.length===1?'person':'people'}</strong> <span class="nc">(${peopleList.some(p=>p.group)?'people listed under '+esc(briefMembers(briefTrade).join(' + '))+' in the personnel list, by duty':esc(briefMembers(briefTrade).flatMap(x=>settings.mapping[x]||[]).join(', ')||'no crafts set: Menu → Settings')})</span>`;
 }
 async function downloadBriefing(trades){
   if(!brief)brief=briefingData();
@@ -1379,22 +1403,23 @@ function dabPage1(T){
   return wP([wRun('Daily Activity Briefing',{b:true,sz:36}),wRun(' ('+T+')',{b:true,sz:30})],{jc:'center',after:160})+wTable(G,rows);
 }
 const dabPageCount={};
-function dabPage2(T){
+const dabSignPages={};
+function dabPage2(T,people){
   const G=[3000,1500,3166,2800],W=G.reduce((a,b)=>a+b,0);
   const top=wTable([W/2,W/2],[wRow([wCell(wP([wRun('ENKA ',{b:true,sz:30,color:'1F4E9A'}),wRun('UK',{b:true,sz:30,color:'1F4E9A'})]),{w:W/2}),
-    wCell(wP(wRun('Daily Activity Briefing',{b:true,sz:30}),{jc:'right'}),{w:W/2})])],{noBorder:true});
-  const hd=['Name (print)','SAP No. (Badge)','Trade','Signature'];
-  const ps=signers(T);const n=Math.max(ps.length+4,22);
+    wCell(wP(wRun('Daily Activity Briefing',{b:true,sz:30}),{jc:'right'})+wP(wRun(T,{b:true,sz:22,color:'595959'}),{jc:'right'}),{w:W/2})])],{noBorder:true});
+  const ps=people||signers(T);
+  const hd=['Name (print)','SAP No. (Badge)',ps.some(p=>p.group)?'Duty':'Trade','Signature'];const n=Math.max(ps.length+4,22);
   const rows=[wRow(hd.map((h,i)=>wCell(wText(h,{b:true,sz:20,color:'FFFFFF',jc:'center'}),{w:G[i],fill:C.sign})),{h:420,header:true})];
   // every row as tall as the tallest one (a long trade name wraps), so each person gets the same signature box
   const lines=(t,w)=>Math.max(1,Math.ceil(String(t||'').length*112/(w-140)));
   const maxL=Math.max(1,...ps.map(p=>Math.max(lines(p.name,G[0]),lines(p.sap,G[1]),lines(p.trade,G[2]))));
   const h=Math.max(520,maxL*250+160);
-  {const first=13300-900-420,next=13300-420;const tot=n*h;dabPageCount[T]=1+(tot<=first?1:1+Math.ceil((tot-first)/next))}
+  {const first=13300-900-420,next=13300-420;const tot=n*h;dabSignPages[T]=tot<=first?1:1+Math.ceil((tot-first)/next);dabPageCount[T]=1+dabSignPages[T]}
   for(let i=0;i<n;i++){const p=ps[i]||{};rows.push(wRow([wCell(wText(p.name||'',{sz:21}),{w:G[0]}),wCell(wText(p.sap||'',{sz:21}),{w:G[1]}),wCell(wText(p.trade||'',{sz:21}),{w:G[2]}),wCell('',{w:G[3]})],{h,rule:'exact'}))}
   return top+wP('',{after:120})+wTable(G,rows);
 }
-async function buildDabDocx(trades){
+async function buildDabDocx(trades,opt={}){
   const NSW='xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
   // every trade is its own section: page numbers restart, and the header names the trade on its later pages
   const TABS='<w:tabs><w:tab w:val="center" w:pos="5233"/><w:tab w:val="right" w:pos="10466"/></w:tabs>';
@@ -1406,13 +1431,13 @@ async function buildDabDocx(trades){
   const part=(tag,inner)=>`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:${tag} ${NSW}>${inner}</w:${tag}>`;
   const grey={sz:18,color:'595959'};
   const footer=(T)=>part('ftr',wP(wRun('This document was generated automatically. The Black Hat is responsible for it: check that it is correct before the briefing.',{i:true,sz:14,color:'7F7F7F'}),{jc:'center',after:60})
-    +tabP([TAB,NPM,TAB,fld('PAGE',grey),wRun('/',grey),fld(trades.length===1?'NUMPAGES':'SECTIONPAGES',Object.assign({val:dabPageCount[T]||2},grey))]));
+    +tabP([TAB,NPM,TAB,fld('PAGE',grey),wRun('/',grey),fld(trades.length===1?'NUMPAGES':'SECTIONPAGES',Object.assign({val:(opt.signOnly?dabSignPages[T]:dabPageCount[T])||2},grey))]));
   const headFirst=part('hdr',tabP([TAB,NPM]));
   const headTrade=T=>part('hdr',tabP([TAB,NPM,TAB,wRun(T,{b:true,sz:18,color:'595959'})]));
   const sect=(i,last)=>{const x=`<w:sectPr><w:headerReference w:type="first" r:id="rIdH0"/><w:headerReference w:type="default" r:id="rIdH${i+1}"/><w:footerReference w:type="default" r:id="rIdF${i+1}"/><w:footerReference w:type="first" r:id="rIdF${i+1}"/>
     <w:type w:val="nextPage"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="900" w:right="720" w:bottom="800" w:left="720" w:header="360" w:footer="360" w:gutter="0"/><w:pgNumType w:start="1"/><w:titlePg/></w:sectPr>`;
     return last?x:`<w:p><w:pPr>${x}</w:pPr></w:p>`};
-  const body=trades.map((T,i)=>dabPage1(T)+PAGE_BREAK+dabPage2(T)+sect(i,i===trades.length-1)).join('');
+  const body=trades.map((T,i)=>(opt.signOnly?dabPage2(T,opt.people&&opt.people[T]):dabPage1(T)+PAGE_BREAK+dabPage2(T))+sect(i,i===trades.length-1)).join('');
   const document=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NSW}><w:body>${body}</w:body></w:document>`;
   const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${NSW}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial" w:eastAsia="Arial"/><w:sz w:val="20"/><w:szCs w:val="20"/><w:lang w:val="en-GB"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>`;
   const z=new JSZip();
