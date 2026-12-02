@@ -2,7 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,updateProfile,signOut,GoogleAuthProvider,signInWithPopup} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc as fdoc,collection as fcol,getDoc,getDocs,setDoc,updateDoc,deleteDoc,onSnapshot as fsnap,query as fquery,orderBy as forder,limit as flimit} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {firebaseConfig,OWNER_EMAIL,ENV} from './firebase-config.js';
-const APP_VERSION='2.0.12022340';
+const APP_VERSION='2.0.12022355';
 
 
 const NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -673,7 +673,7 @@ function openSettings(){
 
 /* ---------- people ---------- */
 let peopleList=[],unsubPeople=null;
-let pplCols=null;   // the uploaded Excel's columns: {cols:[...], name, sap, trade, tr:[...], fileName, at, byName}
+let pplCols=null,pplTrade='';   // pplTrade: the trade picked at the top of Personel   // the uploaded Excel's columns: {cols:[...], name, sap, trade, tr:[...], fileName, at, byName}
 function subscribePeople(){
   if(unsubPeople)return;
   db.doc(P('settings')+'/people').onSnapshot(d=>{pplCols=d.exists?d.data():null;if(sheetView==='people')openPeople()},()=>{});
@@ -742,6 +742,7 @@ function openPeople(){
   }
   $('#panel').onclick=e=>{
     const sg=e.target.closest('[data-psign]');if(sg){printSignSheet(sg.dataset.psign);return}
+    const pt=e.target.closest('[data-ptrade]');if(pt){pplTrade=pt.dataset.ptrade;renderPeopleList();return}
     const tc=e.target.closest('[data-trf]');if(tc){pplTraining=pplTraining&&trKey(pplTraining)===trKey(tc.dataset.trf)?'':tc.dataset.trf;$('#pp_tr').value=pplTraining;renderPeopleList();return}
     if(e.target.closest('#trAssign')){assignTraining(pplTraining);return}
     const ed=e.target.closest('[data-ped]');if(ed){const p=peopleList.find(x=>x.id===ed.dataset.ped);if(p){if(p.row&&pplCols)editPersonRow(p);else editPerson(p)}return}
@@ -904,29 +905,73 @@ function renderPeopleTable(el){
   const withTr=tf?peopleList.filter(p=>hasTraining(p,tf)).length:0;
   const bar=$('#trBar');if(bar)bar.innerHTML=tf?`<p><strong>${withTr}</strong> ${withTr===1?'person has':'people have'} <strong>${esc(tf)}</strong>.</p>${isAdmin?`<button class="btn alt" type="button" id="trAssign">Add ${esc(tf)} to people…</button>`:''}`:'';
   const byGrp=true,grpCol=!!pplCols.group;const gOf=p=>(grpCol?p.group:p.trade)||'No trade';
-  const counts=new Map();for(const p of peopleList){const k=gOf(p);counts.set(k,(counts.get(k)||0)+1)}
-  $('#pplSum').innerHTML=`<div class="pplTotal"><b>${peopleList.length}</b> people</div>`+[...counts].sort((a,b)=>a[0].localeCompare(b[0])).map(([t,n])=>`<span class="pchip"><b>${n}</b> ${esc(t)}</span>`).join('');
-  const cols=pplCols.cols;const trInFile=(pplCols.tr||[]).length>0;
   const cmp=(a,b)=>String(a||'~').localeCompare(String(b||'~'),'en',{sensitivity:'base'});
+  const counts=new Map();for(const p of peopleList){const k=gOf(p);counts.set(k,(counts.get(k)||0)+1)}
+  const groups=[...counts.keys()].sort(cmp);if(pplTrade&&!counts.has(pplTrade))pplTrade='';
+  $('#pplSum').innerHTML=`<div class="pplTotal"><b>${peopleList.length}</b> people</div>
+    <div class="ptrades" role="group" aria-label="Trade"><button type="button" class="ptb" data-ptrade="" aria-pressed="${!pplTrade}">All <b>${peopleList.length}</b></button>${groups.map(g=>`<button type="button" class="ptb" data-ptrade="${esc(g)}" aria-pressed="${pplTrade===g}">${esc(g)} <b>${counts.get(g)}</b></button>`).join('')}</div>
+    ${pplTrade?`<button class="btn" type="button" data-psign="${esc(pplTrade)}">${esc(pplTrade)} sign-in sheet (Excel)</button>`:'<p class="nc">Pick a trade to see only its people and get its sign-in sheet.</p>'}`;
+  const cols=pplCols.cols;const trInFile=(pplCols.tr||[]).length>0;
   const list=peopleList.slice().sort((a,b)=>cmp(gOf(a),gOf(b))||cmp(a.trade,b.trade)||cmp(a.name,b.name))
-    .filter(p=>(!q||(Object.values(p.row||{}).join(' ')+' '+p.name+' '+p.sap+' '+p.trade+' '+(p.trainings||[]).join(' ')).toLowerCase().includes(q))&&(!tf||hasTraining(p,tf)));
+    .filter(p=>!pplTrade||gOf(p)===pplTrade).filter(p=>(!q||(Object.values(p.row||{}).join(' ')+' '+p.name+' '+p.sap+' '+p.trade+' '+(p.trainings||[]).join(' ')).toLowerCase().includes(q))&&(!tf||hasTraining(p,tf)));
   const trCol=(pplCols.tr||[]).length===1?pplCols.tr[0]:null;
   const cell=(p,h)=>{if(h===trCol)return (p.trainings||[]).join(', ');const v=(p.row||{})[h];
     if(!v){if(h===pplCols.name)return p.name;if(h===pplCols.sap)return p.sap;if(h===pplCols.trade)return p.trade}return v||''};
   el.innerHTML=`<div class="ptwrap"><table class="ptab"><thead><tr><th>#</th>${cols.map(h=>`<th>${esc(h)}</th>`).join('')}${trInFile?'':'<th>Trainings</th>'}${isAdmin?'<th></th>':''}</tr></thead><tbody>
-    ${list.map((p,i)=>`${byGrp&&(i===0||gOf(list[i-1])!==gOf(p))?`<tr class="pgrow"><td colspan="${cols.length+(trInFile?1:2)+(isAdmin?1:0)}"><span class="pgname">${esc(gOf(p))} <span class="nc">${counts.get(gOf(p))}</span></span><button class="link" type="button" data-psign="${esc(gOf(p))}">Sign-in sheet</button></td></tr>`:''}<tr id="pr-${p.id}"><td class="nc">${i+1}</td>${cols.map(h=>`<td>${esc(cell(p,h))}</td>`).join('')}${trInFile?'':`<td>${(p.trainings||[]).map(x=>`<span class="trt">${esc(x)}</span>`).join(' ')}</td>`}
+    ${list.map((p,i)=>`${byGrp&&(i===0||gOf(list[i-1])!==gOf(p))?`<tr class="pgrow"><td colspan="${cols.length+(trInFile?1:2)+(isAdmin?1:0)}"><span class="pgname">${esc(gOf(p))} <span class="nc">${counts.get(gOf(p))}</span></span></td></tr>`:''}<tr id="pr-${p.id}"><td class="nc">${i+1}</td>${cols.map(h=>`<td>${esc(cell(p,h))}</td>`).join('')}${trInFile?'':`<td>${(p.trainings||[]).map(x=>`<span class="trt">${esc(x)}</span>`).join(' ')}</td>`}
       ${isAdmin?`<td class="pact"><button class="link" type="button" data-ped="${p.id}">Edit</button><button class="link danger" type="button" data-prm="${p.id}">Remove</button></td>`:''}</tr>`).join('')}
     </tbody></table></div>${list.length?'':`<p class="nc">${tf?'Nobody has '+esc(tf)+'.':'No match.'}</p>`}`;
 }
-/* one trade's people on the DAB sign-in sheet: name, SAP no., duty, signature */
+/* one trade's people as a sign-in sheet in Excel: NAME SURNAME · SAP · DUTY · Signature, five empty rows for newcomers */
+async function buildSignXlsx(title,ps){
+  const x=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const cell=(ref,v,s)=>{if(v===''||v==null)return `<c r="${ref}" s="${s}"/>`;
+    if(typeof v==='number')return `<c r="${ref}" s="${s}"><v>${v}</v></c>`;
+    return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`};
+  const rows=[`<row r="1" ht="18" customHeight="1">${['NAME SURNAME','SAP','DUTY','Signature'].map((h,i)=>cell('ABCD'[i]+'1',h,1)).join('')}</row>`];
+  const all=[...ps,{},{},{},{},{}];
+  all.forEach((p,i)=>{const r=i+2;const sap=String(p.sap||'').trim();const n=/^\d+$/.test(sap)?+sap:sap;
+    rows.push(`<row r="${r}" ht="30" customHeight="1">${cell('A'+r,p.name||'',2)}${cell('B'+r,n,3)}${cell('C'+r,String(p.trade||'').toUpperCase(),2)}${cell('D'+r,'',2)}</row>`)});
+  const last=all.length+1;
+  const sheet=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:D${last}"/>
+<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+<sheetFormatPr defaultRowHeight="15"/>
+<cols><col min="1" max="1" width="24" customWidth="1"/><col min="2" max="2" width="10" customWidth="1"/><col min="3" max="3" width="44" customWidth="1"/><col min="4" max="4" width="20" customWidth="1"/></cols>
+<sheetData>${rows.join('')}</sheetData>
+<printOptions horizontalCentered="1"/>
+<pageMargins left="0.5" right="0.5" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>
+<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/>
+<headerFooter><oddHeader>&amp;L&amp;"Arial,Bold"&amp;12${x(title)}&amp;R&amp;"Arial"&amp;10&amp;D</oddHeader><oddFooter>&amp;R&amp;"Arial"&amp;9&amp;P/&amp;N</oddFooter></headerFooter>
+</worksheet>`;
+  const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="2"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font></fonts>
+<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="bottom"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="bottom" wrapText="1"/></xf>
+<xf numFmtId="1" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="bottom"/></xf></cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const sheetName=String(title).replace(/[\\/?*\[\]:]/g,' ').slice(0,31)||'Sign-in';
+  const z=new JSZip();
+  z.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+  z.file('_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  z.file('xl/workbook.xml',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${x(sheetName)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'${x(sheetName).replace(/'/g,"''")}'!$1:$1</definedName></definedNames></workbook>`);
+  z.file('xl/_rels/workbook.xml.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+  z.file('xl/worksheets/sheet1.xml',sheet);z.file('xl/styles.xml',styles);
+  return z.generateAsync({type:'uint8array',compression:'DEFLATE'});
+}
 async function printSignSheet(g){
   const grpCol=!!(pplCols&&pplCols.group);const gOf=p=>(grpCol?p.group:p.trade)||'No trade';
   const cmp=(a,b)=>String(a||'').localeCompare(String(b||''),'en',{sensitivity:'base'});
   const ps=peopleList.filter(p=>gOf(p)===g).sort((a,b)=>cmp(a.trade,b.trade)||cmp(a.name,b.name));
-  try{toast('Making the '+g+' sign-in sheet…');
-    const u8=await buildDabDocx([g],{signOnly:true,people:{[g]:ps}});
-    const d=cur&&cur.dateKey?cur.dateKey:new Date().toISOString().slice(0,10);
-    deliverFile(`Sign-in ${g} ${d}.docx`.replace(/[\\/:*?"<>|]+/g,'-'),u8,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',g+' sign-in sheet',openPeople)}
+  try{const u8=await buildSignXlsx(g,ps);
+    const d=new Date();const ds=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+    deliverFile(`Sign-in ${g} ${ds}.xlsx`.replace(/[\\/:*?"<>|]+/g,'-'),u8,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',g+' sign-in sheet',openPeople)}
   catch(e){toast('Could not make the sheet ('+(e.message||'error')+')')}
 }
 function editPersonRow(p){

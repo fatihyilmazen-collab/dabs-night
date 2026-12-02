@@ -343,6 +343,12 @@ select{border:1px solid var(--line);background:var(--surface-2);border-radius:8p
 .ptab .trt{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:5px;padding:0 5px;margin:1px 0}
 .ptab tr.pgrow td{background:var(--surface-2)!important;font-weight:800;font-size:13.5px;position:static}
 .ptab tr.pgrow td{white-space:normal}.ptab tr.pgrow .pgname{position:sticky;left:8px;margin-right:12px}.ptab tr.pgrow .link{font-size:13px;padding:2px 6px;position:sticky;left:150px}
+.psigns{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}.psigns .lbl{width:100%;font-size:13px;color:var(--muted);font-weight:700}.psigns .btn{min-height:38px;padding:6px 12px;font-size:14px}
+.ptrades{display:flex;flex-wrap:wrap;gap:6px;width:100%}
+.ptb{border:1px solid var(--line);background:var(--surface-2);border-radius:999px;padding:8px 14px;font-size:14.5px;font-weight:700;color:var(--fg);min-height:40px}
+.ptb b{color:var(--accent);margin-left:2px}
+.ptb[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}.ptb[aria-pressed="true"] b{color:inherit}
+#pplSum>.btn{width:100%;margin-top:4px}
 </style>
 </head>
 <body>
@@ -382,6 +388,6 @@ select{border:1px solid var(--line);background:var(--surface-2);border-radius:8p
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(function(){});</script>
-<script type="module" src="app.js?v=2.0.12022340"></script>
+<script type="module" src="app.js?v=2.0.12022355"></script>
 </body>
 </html>
