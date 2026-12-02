@@ -2,7 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,updateProfile,signOut,GoogleAuthProvider,signInWithPopup} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc as fdoc,collection as fcol,getDoc,getDocs,setDoc,updateDoc,deleteDoc,onSnapshot as fsnap,query as fquery,orderBy as forder,limit as flimit} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {firebaseConfig,OWNER_EMAIL,ENV} from './firebase-config.js';
-const APP_VERSION='2.0.11220239';
+const APP_VERSION='2.0.12022315';
 
 
 const NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -673,8 +673,10 @@ function openSettings(){
 
 /* ---------- people ---------- */
 let peopleList=[],unsubPeople=null;
+let pplCols=null;   // the uploaded Excel's columns: {cols:[...], name, sap, trade, tr:[...], fileName, at, byName}
 function subscribePeople(){
   if(unsubPeople)return;
+  db.doc(P('settings')+'/people').onSnapshot(d=>{pplCols=d.exists?d.data():null;if(sheetView==='people')openPeople()},()=>{});
   unsubPeople=db.collection(P('people')).onSnapshot(s=>{peopleList=s.docs.map(d=>Object.assign({id:d.id},d.data())).filter(p=>p.active!==false);
     if(sheetView==='people')renderPeopleList();if(sheetView==='briefing')refreshBriefingPeople()},()=>{});
 }
@@ -704,7 +706,9 @@ function openPeople(){
   const crafts=[...new Set([...peopleList.map(p=>p.trade),...Object.values(settings.mapping||{}).flat()].filter(Boolean))].sort();
   openView('people',`<h3>Personel</h3>
     <div id="pplSum" class="pplsum"></div>
-    ${isAdmin?`<details class="pplAdd"><summary>Add people</summary>
+    ${isAdmin?`<div class="pplup"><button class="btn" type="button" id="ppXls">Upload personnel Excel</button><input type="file" id="ppXlsFile" accept=".xlsx,.xlsm" hidden>
+      <p class="nc">${pplCols?`Current list: <strong>${esc(pplCols.fileName||'Excel')}</strong> · ${esc(pplCols.byName||'')} ${esc(fmtDT(pplCols.at))}. A new file replaces it.`:'A new file replaces the whole list. Trainings are kept for people already on it.'}</p></div>
+    <details class="pplAdd"><summary>Add people</summary>
       <form id="pplOne" novalidate class="pplform">
         <label for="pp_name">Name<input id="pp_name" autocomplete="off"></label>
         <div class="grid2"><label for="pp_sap">SAP no. (badge)<input id="pp_sap" inputmode="numeric" autocomplete="off"></label>
@@ -726,6 +730,9 @@ function openPeople(){
   $('#pp_find').oninput=renderPeopleList;
   $('#pp_tr').oninput=e=>{pplTraining=e.target.value.trim();renderPeopleList()};
   if(isAdmin){
+    $('#ppXls').onclick=()=>$('#ppXlsFile').click();
+    $('#ppXlsFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+      try{const x=await readPeopleXlsx(f);previewPeopleXlsx(x,f.name)}catch(err){toast(err.message||'Could not read this file')}};
     const prev=()=>{const n=parsePeopleLines($('#pp_bulk').value,$('#pp_def').value.trim());$('#pp_prev').textContent=n.length?n.length+' people ready to add'+(n.some(x=>!x.trade)?' · some have no trade':''):''};
     $('#pp_bulk').oninput=prev;$('#pp_def').oninput=prev;
     $('#pplOne').onsubmit=async e=>{e.preventDefault();const name=$('#pp_name').value.trim();if(!name){toast('Enter a name');return}
@@ -736,8 +743,11 @@ function openPeople(){
   $('#panel').onclick=e=>{
     const tc=e.target.closest('[data-trf]');if(tc){pplTraining=pplTraining&&trKey(pplTraining)===trKey(tc.dataset.trf)?'':tc.dataset.trf;$('#pp_tr').value=pplTraining;renderPeopleList();return}
     if(e.target.closest('#trAssign')){assignTraining(pplTraining);return}
-    const ed=e.target.closest('[data-ped]');if(ed){const p=peopleList.find(x=>x.id===ed.dataset.ped);if(p)editPerson(p);return}
+    const ed=e.target.closest('[data-ped]');if(ed){const p=peopleList.find(x=>x.id===ed.dataset.ped);if(p){if(p.row&&pplCols)editPersonRow(p);else editPerson(p)}return}
     const b=e.target.closest('[data-prm]');if(!b)return;const p=peopleList.find(x=>x.id===b.dataset.prm);if(!p)return;
+    if(p.row&&pplCols){openView('pplRm',`<h3>Remove ${esc(p.name)}?</h3><p>${esc(p.trade||'No trade')}${p.sap?' · '+esc(p.sap):''}. They come off the list and the sign-in sheets.</p>
+      <div class="grid2"><button class="btn alt" type="button" id="prNo">Keep</button><button class="btn danger" type="button" id="prYes">Remove</button></div>`);
+      $('#prNo').onclick=openPeople;$('#prYes').onclick=async()=>{try{await db.doc(P('people')+'/'+p.id).delete();peopleList=peopleList.filter(x=>x.id!==p.id);toast(p.name+' removed')}catch(err){toast('Not removed ('+(err.code||'error')+')')}openPeople()};return}
     const row=$('#pr-'+p.id);row.innerHTML=`<div class="nl"><strong>Remove ${esc(p.name)}?</strong><span class="nf">${esc(p.trade||'No trade')}${p.sap?' · '+esc(p.sap):''}. They will no longer appear on the sign-in sheets.</span></div>
       <div class="nb"><button class="btn alt" type="button" data-pkeep="1">Keep</button><button class="btn danger" type="button" data-pyes="${p.id}">Remove</button></div>`;
     row.querySelector('[data-pkeep]').onclick=renderPeopleList;
@@ -776,13 +786,15 @@ async function addPeople(list){
     const dup=peopleList.find(x=>(p.sap&&x.sap===p.sap)||(!p.sap&&x.name.toLowerCase()===p.name.toLowerCase()&&normTrade(x.trade)===normTrade(p.trade)));
     if(dup){skipped++;continue}
     const id='p'+(p.sap||hashStr(p.name+p.trade))+Math.random().toString(36).slice(2,5);
-    try{await db.doc(P('people')+'/'+id).set({name:p.name,sap:p.sap||'',trade:p.trade||'',active:true,addedAt:Date.now(),addedByName:myName()});addedN++;
+    const row=pplCols&&pplCols.cols?Object.fromEntries([[pplCols.name,p.name],[pplCols.sap,p.sap||''],[pplCols.trade,p.trade||'']].filter(([k,v])=>k&&v)):null;
+    try{await db.doc(P('people')+'/'+id).set(Object.assign({name:p.name,sap:p.sap||'',trade:p.trade||'',active:true,addedAt:Date.now(),addedByName:myName()},row?{row,idx:1e6+Date.now()%1e6}:{}));addedN++;if(row)p.row=row;
       peopleList.push(Object.assign({id},p))}catch(e){toast('Stopped ('+(e.code||'error')+')');break}
   }
   toast(`Added ${addedN}`+(skipped?` · ${skipped} already on the list`:''));renderPeopleList();
 }
 function renderPeopleList(){
   const el=$('#pplList');if(!el)return;
+  if(pplCols&&pplCols.cols&&peopleList.some(p=>p.row))return renderPeopleTable(el);
   const q=($('#pp_find')&&$('#pp_find').value||'').toLowerCase();
   const trs=allTrainings();let tf=pplTraining;{const k=tf&&trs.find(x=>trKey(x.name)===trKey(tf));if(k)tf=k.name}
   const dl=$('#trList');if(dl)dl.innerHTML=trs.map(t=>`<option value="${esc(t.name)}"></option>`).join('');
@@ -800,6 +812,130 @@ function renderPeopleList(){
     return `<section class="pgrp"><h4>${esc(t)} <span class="nc">${ps.length}</span></h4><div class="nights">${vis.map(p=>`<div class="night" id="pr-${p.id}"><div class="nl"><strong>${esc(p.name)}</strong><span class="nf">${p.sap?'SAP '+esc(p.sap):'No SAP no.'}</span>${(p.trainings||[]).length?`<span class="trtags">${p.trainings.map(x=>`<span>${esc(x)}</span>`).join('')}</span>`:''}</div>${isAdmin?`<div class="nb"><button class="link" type="button" data-ped="${p.id}">Edit</button><button class="link danger" type="button" data-prm="${p.id}">Remove</button></div>`:''}</div>`).join('')}</div></section>`}).join('')
     ||(tf&&peopleList.length?`<p>Nobody has ${esc(tf)} yet.</p>`:'<p>No people yet.'+(isAdmin?' Use Add people to paste the lists for each trade.':'')+'</p>');
 }
+/* ---------- personnel list from Excel: shown as the same table ---------- */
+function readPeopleXlsx(f){return (async()=>{
+  const zip=await JSZip.loadAsync(new Uint8Array(await f.arrayBuffer()));
+  const ss=await readShared(zip);
+  // the sheet with the most rows that has a name column
+  const wb=parseXml(await zip.file('xl/workbook.xml').async('string'));
+  const rels=parseXml(await zip.file('xl/_rels/workbook.xml.rels').async('string'));
+  const tgt={};for(const r of rels.getElementsByTagNameNS(PKG,'Relationship'))tgt[r.getAttribute('Id')]=r.getAttribute('Target');
+  let best=null;
+  for(const sh of wb.getElementsByTagNameNS(NS,'sheet')){
+    const t=tgt[sh.getAttributeNS(RNS,'id')];if(!t)continue;const path=t.startsWith('/')?t.slice(1):'xl/'+t.replace(/^\.\//,'');
+    const zf=zip.file(path);if(!zf)continue;const sx=parseXml(await zf.async('string'));
+    const grid=new Map();let maxR=0,maxC=0;
+    for(const c of sx.getElementsByTagNameNS(NS,'c')){const [cc,rr]=splitRef(c.getAttribute('r'));let v=cellValue(c,ss);if(v==null||v==='')continue;
+      grid.set(rr+':'+cc,v);maxR=Math.max(maxR,rr);maxC=Math.max(maxC,cc)}
+    const g=(r,c)=>grid.get(r+':'+c);
+    let hr=0;for(let r=1;r<=Math.min(maxR,25)&&!hr;r++)for(let c=1;c<=maxC;c++){const v=String(g(r,c)??'');if(/name|surname|forename/i.test(v)&&v.length<40){hr=r;break}}
+    if(!hr)continue;
+    const cols=[];for(let c=1;c<=maxC;c++){const h=String(g(hr,c)??'').replace(/\s+/g,' ').trim();if(h)cols.push({c,h})}
+    const rows=[];
+    for(let r=hr+1;r<=maxR;r++){const o={};let any=false;
+      for(const {c,h} of cols){let v=g(r,c);if(v==null)continue;
+        if(typeof v==='number'&&/date|expir|exp\b|valid|dob|start|end/i.test(h)&&v>20000&&v<80000){const d=new Date(Math.round((v-25569)*864e5));v=d.toLocaleDateString('en-GB')}
+        v=String(v).trim();if(v){o[h]=v;any=true}}
+      if(!any)continue;
+      if(cols.every(({h})=>!o[h]||o[h].toLowerCase()===h.toLowerCase()))continue;   // a repeated header row
+      rows.push(o)}
+    if(!best||rows.length>best.rows.length)best={sheet:sh.getAttribute('name'),cols:cols.map(x=>x.h),rows};
+  }
+  if(!best||!best.rows.length)throw new Error('No list with a Name column was found in this file.');
+  const find=re=>best.cols.find(h=>re.test(h));
+  const name=find(/^(full\s*)?name$|employee\s*name|^name\b|full\s*name/i);
+  const fore=find(/fore\s*name|first\s*name|given/i),sur=find(/sur\s*name|last\s*name|family/i);
+  const sap=find(/sap|badge|emp(loyee)?\.?\s*(no|number|id|#)|staff\s*(no|id)|pass\s*no|payroll/i);
+  const trade=find(/trade|role|job|occupation|position|craft|discipline|designation/i);
+  const tr=best.cols.filter(h=>/train|course|qualif|cert|ticket|competen|card/i.test(h)&&h!==trade&&h!==sap);
+  const people=best.rows.map(o=>{
+    let nm=name?o[name]:'';if(!nm&&(fore||sur))nm=[o[fore]||'',o[sur]||''].join(' ').trim();
+    let t=trade?o[trade]||'':'';if(normTrade(t)==='generaloperative'||/general\s*labou?rer/i.test(t))t=t||'General Operative';
+    const trs=[];for(const h of tr){const v=o[h];if(!v||/^(no|n\/a|-|none|x)$/i.test(v))continue;
+      if(/^(yes|y|✓|✔|true|valid)$/i.test(v))trs.push(h);else trs.push(...v.split(/[,;\n\/]+/).map(x=>x.trim()).filter(Boolean))}
+    return {name:nm,sap:sap?String(o[sap]||'').replace(/\.0$/,''):'',trade:t,trainings:[...new Set(trs)],row:o}}).filter(p=>p.name);
+  return {sheet:best.sheet,cols:best.cols,map:{name:name||[fore,sur].filter(Boolean).join(' + '),sap,trade,tr,fore:name?'':fore||'',sur:name?'':sur||''},people};
+})()}
+/* trainings of people already on the list follow them to the new list (matched by SAP no., then by name) */
+function carryTrainings(people){
+  const bySap=new Map(),byName=new Map();const key=n=>String(n||'').toLowerCase().replace(/[^a-z]/g,'');
+  for(const p of peopleList){if((p.trainings||[]).length){if(p.sap)bySap.set(String(p.sap).replace(/\D/g,''),p);byName.set(key(p.name),p)}}
+  let n=0;
+  for(const p of people){if(p.trainings.length)continue;const old=(p.sap&&bySap.get(String(p.sap).replace(/\D/g,'')))||byName.get(key(p.name));
+    if(old){p.trainings=[...old.trainings];p.carried=true;n++}}
+  return n;
+}
+function previewPeopleXlsx(x,fileName){
+  const carried=carryTrainings(x.people);const withTr=x.people.filter(p=>p.trainings.length).length;
+  const trades=new Map();for(const p of x.people){const k=p.trade||'No trade';trades.set(k,(trades.get(k)||0)+1)}
+  openView('pplXls',`<h3>New personnel list</h3>
+    <p><strong>${x.people.length}</strong> people in <strong>${esc(fileName)}</strong>${x.sheet?' (sheet '+esc(x.sheet)+')':''}.</p>
+    <div class="seen">Columns: ${x.cols.map(esc).join(' · ')}</div>
+    <p class="nc">Name: <b>${esc(x.map.name||'?')}</b> · SAP no.: <b>${esc(x.map.sap||'not found')}</b> · Trade: <b>${esc(x.map.trade||'not found')}</b><br>
+    Trainings: ${x.map.tr.length?`from the file (${x.map.tr.map(esc).join(', ')})`:'not in the file'}${carried?` · <b>${carried}</b> ${carried===1?'person keeps their':'people keep their'} trainings from the current list`:''}</p>
+    <div class="pplsum">${[...trades].sort((a,b)=>b[1]-a[1]).map(([t,n])=>`<span class="pchip"><b>${n}</b> ${esc(t)}</span>`).join('')}</div>
+    ${peopleList.length?`<p class="err">This replaces the current list of <strong>${peopleList.length}</strong> people. Anyone not in the new file is taken off.</p>`:''}
+    <div class="grid2"><button class="btn alt" type="button" id="pxNo">Cancel</button><button class="btn" type="button" id="pxYes">Use this list</button></div><p class="nc" id="pxMsg"></p>`);
+  $('#pxNo').onclick=openPeople;
+  $('#pxYes').onclick=async()=>{const b=$('#pxYes');b.disabled=true;const msg=t=>{const m=$('#pxMsg');if(m)m.textContent=t};
+    try{
+      const old=await db.collection(P('people')).get();let i=0;
+      for(const d of old.docs){await db.doc(P('people')+'/'+d.id).delete();if(++i%10===0)msg('Clearing the old list… '+i)}
+      const now=Date.now();let k=0;const fresh=[];
+      for(const p of x.people){const id='p'+(p.sap||hashStr(p.name+p.trade))+'_'+(k).toString(36);
+        const body={name:p.name,sap:p.sap||'',trade:p.trade||'',trainings:p.trainings,row:p.row,idx:k,active:true,addedAt:now,addedByName:myName(),src:fileName};
+        await db.doc(P('people')+'/'+id).set(body);fresh.push(Object.assign({id},body));if(++k%10===0)msg('Saving '+k+' / '+x.people.length+'…')}
+      const pc={cols:x.cols,name:x.map.name||'',sap:x.map.sap||'',trade:x.map.trade||'',tr:x.map.tr,fore:x.map.fore,sur:x.map.sur,fileName,at:now,byName:myName()};
+      await db.doc(P('settings')+'/people').set(pc);
+      peopleList=fresh;pplCols=pc;
+      toast(x.people.length+' people loaded from '+fileName);openPeople()}
+    catch(e){msg('Stopped ('+(e.code||e.message||'error')+'). Try again.');b.disabled=false}};
+}
+function renderPeopleTable(el){
+  const q=($('#pp_find')&&$('#pp_find').value||'').toLowerCase();
+  const trs=allTrainings();let tf=pplTraining;{const k=tf&&trs.find(x=>trKey(x.name)===trKey(tf));if(k)tf=k.name}
+  const dl=$('#trList');if(dl)dl.innerHTML=trs.map(t=>`<option value="${esc(t.name)}"></option>`).join('');
+  const chips=$('#trChips');if(chips)chips.innerHTML=trs.map(t=>`<button type="button" class="bchip pick" data-trf="${esc(t.name)}" aria-pressed="${!!tf&&trKey(tf)===trKey(t.name)}">${esc(t.name)} <b>${t.n}</b></button>`).join('')||'';
+  const withTr=tf?peopleList.filter(p=>hasTraining(p,tf)).length:0;
+  const bar=$('#trBar');if(bar)bar.innerHTML=tf?`<p><strong>${withTr}</strong> ${withTr===1?'person has':'people have'} <strong>${esc(tf)}</strong>.</p>${isAdmin?`<button class="btn alt" type="button" id="trAssign">Add ${esc(tf)} to people…</button>`:''}`:'';
+  const counts=new Map();for(const p of peopleList){const k=p.trade||'No trade';counts.set(k,(counts.get(k)||0)+1)}
+  $('#pplSum').innerHTML=`<div class="pplTotal"><b>${peopleList.length}</b> people</div>`+[...counts].sort((a,b)=>a[0].localeCompare(b[0])).map(([t,n])=>`<span class="pchip"><b>${n}</b> ${esc(t)}</span>`).join('');
+  const cols=pplCols.cols;const trInFile=(pplCols.tr||[]).length>0;
+  const list=peopleList.slice().sort((a,b)=>(a.idx??1e9)-(b.idx??1e9)||a.name.localeCompare(b.name))
+    .filter(p=>(!q||(Object.values(p.row||{}).join(' ')+' '+p.name+' '+p.sap+' '+p.trade+' '+(p.trainings||[]).join(' ')).toLowerCase().includes(q))&&(!tf||hasTraining(p,tf)));
+  const trCol=(pplCols.tr||[]).length===1?pplCols.tr[0]:null;
+  const cell=(p,h)=>{if(h===trCol)return (p.trainings||[]).join(', ');const v=(p.row||{})[h];
+    if(!v){if(h===pplCols.name)return p.name;if(h===pplCols.sap)return p.sap;if(h===pplCols.trade)return p.trade}return v||''};
+  el.innerHTML=`<div class="ptwrap"><table class="ptab"><thead><tr><th>#</th>${cols.map(h=>`<th>${esc(h)}</th>`).join('')}${trInFile?'':'<th>Trainings</th>'}${isAdmin?'<th></th>':''}</tr></thead><tbody>
+    ${list.map((p,i)=>`<tr id="pr-${p.id}"><td class="nc">${i+1}</td>${cols.map(h=>`<td>${esc(cell(p,h))}</td>`).join('')}${trInFile?'':`<td>${(p.trainings||[]).map(x=>`<span class="trt">${esc(x)}</span>`).join(' ')}</td>`}
+      ${isAdmin?`<td class="pact"><button class="link" type="button" data-ped="${p.id}">Edit</button><button class="link danger" type="button" data-prm="${p.id}">Remove</button></td>`:''}</tr>`).join('')}
+    </tbody></table></div>${list.length?'':`<p class="nc">${tf?'Nobody has '+esc(tf)+'.':'No match.'}</p>`}`;
+}
+function editPersonRow(p){
+  const cols=pplCols.cols;const row=Object.assign({},p.row||{});
+  const trs=[...(p.trainings||[])];
+  openView('pplEdit',`<h3>Edit ${esc(p.name)}</h3><form id="peForm" novalidate class="pplform">
+    ${cols.map((h,i)=>(pplCols.tr||[]).length===1&&h===pplCols.tr[0]?'':`<label for="pec_${i}">${esc(h)}<input id="pec_${i}" value="${esc(row[h]||(h===pplCols.name?p.name:h===pplCols.sap?p.sap:h===pplCols.trade?p.trade:''))}" autocomplete="off"${h===pplCols.trade?' list="craftList"':''}></label>`).join('')}
+    <fieldset class="mapf"><legend>Trainings</legend><div class="bchips" id="pe_trs"></div>
+      <div class="tradd"><input id="pe_tr" list="trList" placeholder="Type a training, e.g. IC" autocomplete="off" aria-label="Add training"><button class="btn alt" type="button" id="pe_add">Add</button></div></fieldset>
+    <div class="grid2"><button class="btn alt" type="button" id="peNo">Cancel</button><button class="btn" type="submit">Save</button></div></form>
+    <datalist id="trList">${allTrainings().map(t=>`<option value="${esc(t.name)}"></option>`).join('')}</datalist>
+    <datalist id="craftList">${[...new Set(peopleList.map(x=>x.trade).filter(Boolean))].sort().map(c=>`<option value="${esc(c)}"></option>`).join('')}</datalist>`);
+  const draw=()=>{$('#pe_trs').innerHTML=trs.map((t,i)=>`<button type="button" class="bchip trc" data-trx="${i}" aria-label="Remove ${esc(t)}">${esc(t)} ✕</button>`).join('')||'<span class="nc">No trainings yet</span>'};draw();
+  const add=()=>{const v=$('#pe_tr').value.trim();if(!v)return;const k=allTrainings().find(x=>trKey(x.name)===trKey(v));const n=k?k.name:v;if(!trs.some(x=>trKey(x)===trKey(n)))trs.push(n);$('#pe_tr').value='';draw()};
+  $('#pe_trs').onclick=e=>{const b=e.target.closest('[data-trx]');if(b){trs.splice(+b.dataset.trx,1);draw()}};
+  $('#pe_add').onclick=add;$('#pe_tr').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add()}};
+  $('#peNo').onclick=openPeople;
+  $('#peForm').onsubmit=async e=>{e.preventDefault();add();
+    cols.forEach((h,i)=>{const el=$('#pec_'+i);if(!el)return;const v=el.value.trim();if(v)row[h]=v;else delete row[h]});
+    if((pplCols.tr||[]).length===1){const h=pplCols.tr[0];if(trs.length)row[h]=trs.join(', ');else delete row[h]}
+    let name=pplCols.name&&row[pplCols.name]||((pplCols.fore||pplCols.sur)?[row[pplCols.fore]||'',row[pplCols.sur]||''].join(' ').trim():'')||p.name;
+    const sap=pplCols.sap?row[pplCols.sap]||'':p.sap,trade=pplCols.trade?row[pplCols.trade]||'':p.trade;
+    if(!String(name).trim()){toast('Name cannot be empty');return}
+    const upd={name,sap,trade,row,trainings:trs,editedAt:Date.now(),editedByName:myName()};
+    try{await db.doc(P('people')+'/'+p.id).update(upd);Object.assign(p,upd);toast('Saved');openPeople()}catch(err){toast('Not saved ('+(err.code||'error')+')')}};
+}
+
 /* tick several people to give them one training */
 function assignTraining(T){
   if(!isAdmin||!T)return;const pick=new Set();

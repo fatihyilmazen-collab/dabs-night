@@ -328,6 +328,19 @@ select{border:1px solid var(--line);background:var(--surface-2);border-radius:8p
 .rmi{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:13.5px}
 .rmi .link{flex:none}
 .row-tools .link+.link{margin-left:4px}
+
+/* personnel table from Excel */
+.pplup{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.ptwrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;max-height:60vh;overflow-y:auto}
+.ptab{border-collapse:collapse;font-size:13px;min-width:100%}
+.ptab th,.ptab td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:6px 8px;text-align:left;white-space:nowrap;vertical-align:top}
+.ptab thead th{position:sticky;top:0;background:var(--surface-2);font-weight:800;z-index:1}
+.ptab tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--surface-2) 50%,transparent)}
+.ptab .pact{white-space:nowrap;position:sticky;right:0;background:var(--surface)}
+.ptab .pact .link{padding:2px 6px}
+.ptab tbody td.pact,.ptab thead th:last-child{background:var(--surface)!important;box-shadow:-6px 0 6px -4px rgba(0,0,0,.18);right:0;position:sticky}
+.ptab thead th:last-child{z-index:2}
+.ptab .trt{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:5px;padding:0 5px;margin:1px 0}
 </style>
 </head>
 <body>
@@ -367,6 +380,6 @@ select{border:1px solid var(--line);background:var(--surface-2);border-radius:8p
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(function(){});</script>
-<script type="module" src="app.js?v=2.0.11220239"></script>
+<script type="module" src="app.js?v=2.0.12022315"></script>
 </body>
 </html>
