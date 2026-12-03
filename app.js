@@ -2,7 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,updateProfile,signOut,GoogleAuthProvider,signInWithPopup} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc as fdoc,collection as fcol,getDoc,getDocs,setDoc,updateDoc,deleteDoc,onSnapshot as fsnap,query as fquery,orderBy as forder,limit as flimit} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {firebaseConfig,OWNER_EMAIL,ENV} from './firebase-config.js';
-const APP_VERSION='2.0.12022355';
+const APP_VERSION='2.0.12032120';
 
 
 const NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -1797,7 +1797,9 @@ const HC_TRADES=['Staff','Rigger Chargehand','Rigger','Crane Operator','Plater C
 let hcDraft=null;
 function hcTitle(n){const k=(n&&n.dateKey)||'';const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(k);
   return 'W12 Night Shift – Headcount – '+(m?m[3]+'.'+m[2]+'.'+m[1]:(n&&n.label)||'')}
-function hcKnown(){const s=new Set(HC_TRADES);for(const n of allNights())if(n.headcount&&n.headcount.rows)for(const r of n.headcount.rows)s.add(r[0]);return [...s]}
+/* rows are saved as {t,c}: Firestore does not take a list inside a list. Older entries were [trade,count]. */
+const hcRows=h=>((h&&h.rows)||[]).map(r=>Array.isArray(r)?[r[0],+r[1]||0]:[r.t,+r.c||0]);
+function hcKnown(){const s=new Set(HC_TRADES);for(const n of allNights())for(const r of hcRows(n.headcount))s.add(r[0]);return [...s]}
 function hcFixTrade(t){
   const c=String(t).replace(/\s+/g,' ').trim();if(!c)return '';
   const low=c.toLowerCase().replace(/[^a-z]/g,'');let best='',bd=99;
@@ -1846,8 +1848,9 @@ async function hcReadImage(file,progress){
 function openHeadcount(){
   if(!cur){toast('Load a night first');return}
   const h=cur.headcount;
-  const tbl=h&&h.rows&&h.rows.length?`<table class="hct"><caption>${esc(h.title||hcTitle(cur))}</caption><thead><tr><th>Trade</th><th>Count</th></tr></thead><tbody>
-    ${h.rows.map(r=>`<tr><td>${esc(r[0])}</td><td>${r[1]}</td></tr>`).join('')}</tbody><tfoot><tr><td>TOTAL</td><td>${h.rows.reduce((a,r)=>a+(+r[1]||0),0)}</td></tr></tfoot></table>
+  const hr=hcRows(h);
+  const tbl=hr.length?`<table class="hct"><caption>${esc(h.title||hcTitle(cur))}</caption><thead><tr><th>Trade</th><th>Count</th></tr></thead><tbody>
+    ${hr.map(r=>`<tr><td>${esc(r[0])}</td><td>${r[1]}</td></tr>`).join('')}</tbody><tfoot><tr><td>TOTAL</td><td>${hr.reduce((a,r)=>a+(+r[1]||0),0)}</td></tr></tfoot></table>
     <p class="nc">Added by ${esc(h.byName||'someone')} · ${esc(fmtDT(h.at))}. It prints under the report when you export Excel.</p>`
     :`<p>No headcount for <strong>${esc(cur.label)}</strong> yet. Upload the headcount picture (or paste the table text) and it prints under the report when you export Excel.</p>`;
   openView('hc',`<h3>Headcount</h3>${tbl}
@@ -1857,7 +1860,7 @@ function openHeadcount(){
     <button class="ghost" type="button" id="hcClose">Close</button>`);
   const on=(id,f)=>{const b=$('#'+id);if(b)b.onclick=f};
   on('hcClose',closeSheet);on('hcPic',()=>$('#hcFile').click());on('hcTxt',hcPaste);
-  on('hcEdit',()=>{hcDraft={rows:h.rows.map(r=>[r[0],r[1]]),total:null,date:''};hcReview()});
+  on('hcEdit',()=>{hcDraft={rows:hcRows(h),total:null,date:''};hcReview()});
   on('hcDel',()=>{openView('hcDel',`<h3>Remove tonight's headcount?</h3><p>It will no longer print under the report.</p>
     <div class="grid2"><button class="btn alt" type="button" id="dNo">Keep</button><button class="btn danger" type="button" id="dYes">Remove</button></div>`);
     $('#dNo').onclick=openHeadcount;$('#dYes').onclick=()=>{hcSave(null)}});
@@ -1898,7 +1901,9 @@ function hcReview(){
     hcSave({title:hcTitle(cur),rows,at:Date.now(),by:authUser.uid,byName:myName()})};
 }
 function hcSave(h){
-  if(!cur||!canWrite)return;const id=cur.id;cur.headcount=h;
+  if(!cur||!canWrite)return;const id=cur.id;
+  if(h)h=Object.assign({},h,{rows:hcRows(h).map(([t,c])=>({t:String(t),c:+c||0}))});
+  cur.headcount=h;
   db.doc(P('nights')+'/'+id).merge({headcount:h}).then(()=>toast(h?'Headcount saved':'Headcount removed')).catch(e=>toast('Not saved ('+(e.code||'error')+')'));
   openHeadcount();
 }
@@ -2428,7 +2433,8 @@ async function buildXlsx(){
   }
   // tonight's headcount, under everything else on the same sheet (Trade over B:D, Count in E)
   const hc=cur&&cur.headcount;
-  if(hc&&hc.rows&&hc.rows.length){
+  const hcr=hcRows(hc);
+  if(hcr.length){
     const fillOf=rgb=>{const f=E(sy,'fill'),p=E(sy,'patternFill',{patternType:'solid'});p.appendChild(E(sy,'fgColor',{rgb}));p.appendChild(E(sy,'bgColor',{indexed:'64'}));f.appendChild(p);fills.appendChild(f);recount(fills);return fills.children.length-1};
     const fBlue=fillOf('FF1F3864'),fGrey=fillOf('FFF2F2F2'),fYel=fillOf('FFFFE699');
     const xTi=addXf(addFont({b:true,sz:13,color:'FF000000'}));
@@ -2444,8 +2450,8 @@ async function buildXlsx(){
       if(typeof b==='number'){const v=E(sx,'v');v.textContent=String(b);ce.appendChild(v);ce.setAttribute('s',String(C))}else setText(ce,b,C);
       merge('B'+r+':D'+r);const re=rowEl(r);re.setAttribute('ht','18');re.setAttribute('customHeight','1')};
     line('Trade','Count',X.hL,X.hC);
-    hc.rows.forEach((x,i)=>{r++;line(String(x[0]),+x[1]||0,i%2?X.gL:X.wL,i%2?X.gC:X.wC)});
-    r++;line('TOTAL',hc.rows.reduce((a,x)=>a+(+x[1]||0),0),X.tL,X.tC);
+    hcr.forEach((x,i)=>{r++;line(String(x[0]),+x[1]||0,i%2?X.gL:X.wL,i%2?X.gC:X.wC)});
+    r++;line('TOTAL',hcr.reduce((a,x)=>a+(+x[1]||0),0),X.tL,X.tC);
     borderRanges.push([r0,r,2,5]);
     maxRow=r;maxCol=Math.max(maxCol,5);
   }
