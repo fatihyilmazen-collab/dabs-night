@@ -2,7 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,updateProfile,signOut,GoogleAuthProvider,signInWithPopup} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc as fdoc,collection as fcol,getDoc,getDocs,setDoc,updateDoc,deleteDoc,onSnapshot as fsnap,query as fquery,orderBy as forder,limit as flimit} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {firebaseConfig,OWNER_EMAIL,ENV} from './firebase-config.js';
-const APP_VERSION='2.0.12032120';
+const APP_VERSION='2.0.12042310';
 
 
 const NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -1128,7 +1128,10 @@ function concernAction(act,c){
   });
 }
 /* the Excel export prints only what is still open */
-function exportConcerns(){return openConcerns().sort((a,b)=>a.at-b.at)}
+let concernsAt=null;   // bulk download: the concern list as it stood on that night
+function exportConcerns(){
+  if(concernsAt){const t=concernsAt;return concerns.filter(c=>c.at<=t&&!(c.resolved&&(c.resolvedAt||0)<=t)&&!(c.archived&&(c.archivedAt||0)<=t)).sort((a,b)=>a.at-b.at)}
+  return openConcerns().sort((a,b)=>a.at-b.at)}
 
 /* ---------- menu ---------- */
 function openMenu(){
@@ -2529,9 +2532,53 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installProm
 const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 function miniBar(sm){if(!sm||!sm.total)return '';const p=n=>(n/sm.total*100)+'%';
   return `<div class="bar sm"><span style="width:${p(sm.DONE)};background:var(--ok)"></span><span style="width:${p(sm.ONGOING)};background:var(--go)"></span><span style="width:${p(sm['NOT DONE'])};background:var(--no)"></span></div>`}
+/* ---------- every night's Excel report in a date range, zipped ---------- */
+let bulkFrom='',bulkTo='',bulkBusy=false;
+async function bulkDownload(from,to){
+  if(bulkBusy)return;const msg=t=>{const m=$('#bkMsg');if(m)m.textContent=t};
+  if(!from||!to||from>to){msg('Pick a start date before the end date.');return}
+  if(dirty.size){msg('Your last change is still being saved. Try again in a few seconds.');return}
+  bulkFrom=from;bulkTo=to;bulkBusy=true;const btn=$('#bkGo');if(btn)btn.disabled=true;
+  const keep={bytes,doc,added,st,cur,base:{...base}};
+  try{
+    const oldest=allNights().reduce((m,n)=>{const k=nightDateKey(n)||'';return k&&k<m?k:m},'9999');
+    if(from<oldest&&!olderNights.length){msg('Loading older nights…');await loadOlderNights()}
+    const list=allNights().filter(n=>{const k=nightDateKey(n);return k&&k>=from&&k<=to}).sort((a,b)=>nightDateKey(a).localeCompare(nightDateKey(b)));
+    if(!list.length){msg('No nights between these dates.');return}
+    const zip=new JSZip();const used=new Set();let done=0;const failed=[];
+    for(const n of list){
+      msg(`Making ${n.label} (${done+1} of ${list.length})…`);
+      try{
+        const f=await db.doc(P('files')+'/'+(n.fileId||n.id)).get();if(!f.exists)throw new Error('file missing');
+        const u8=b64dec(f.data().b64);const d=await parseDabs(u8,n.fileName);
+        const its=await db.collection(P('nights')+'/'+n.id+'/items').get();
+        // build this night's report with its own data, then put tonight's back
+        bytes=u8;doc=d;added=[];st={};for(const k in base)delete base[k];cur=n;
+        for(const x of its.docs)applyItemDoc(x.id,x.data()||{});initState();
+        concernsAt=(n.loadedAt||0)+16*3600e3;
+        const out=await buildXlsx();
+        let name=nightDateKey(n)+' - '+outName();while(used.has(name))name=name.replace(/\.xlsx$/,' (2).xlsx');used.add(name);
+        zip.file(name,out);done++;
+      }catch(e){failed.push(n.label)}
+      finally{concernsAt=null;bytes=keep.bytes;doc=keep.doc;added=keep.added;st=keep.st;cur=keep.cur;for(const k in base)delete base[k];Object.assign(base,keep.base)}
+    }
+    if(!done){msg('Could not make any report'+(failed.length?' ('+failed.join(', ')+')':'')+'.');return}
+    const z=await zip.generateAsync({type:'uint8array',compression:'DEFLATE'});
+    msg(`${done} report${done===1?'':'s'} ready`+(failed.length?` · not made: ${failed.join(', ')}`:''));
+    if(keep.cur){try{await openNight(keep.cur)}catch(e){}}   // pick up anything the team changed meanwhile
+    deliverFile(`DABS reports ${from} to ${to}.zip`,z,'application/zip',`${done} Excel report${done===1?'':'s'} (${keyLabel(from)} – ${keyLabel(to)})`,openArchive);
+  }catch(e){msg('Stopped ('+(e.code||e.message||'error')+').')}
+  finally{bulkBusy=false;const b=$('#bkGo');if(b)b.disabled=false}
+}
 function openArchive(){
   const list=byDate();
-  openView('archive',`<h3>Archive</h3><p>${list.length} ${list.length===1?'night':'nights'} shown${olderNights.length?'':' (the last '+NIGHTS_ON_OPEN+')'}.</p>
+  const dk=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  const to=tonightKey(Date.now()),fr=dk(new Date(Date.now()-29*864e5));
+  openView('archive',`<h3>Archive</h3>
+    <div class="bulk"><strong>Bulk download</strong><span class="nc">Every night's Excel report in the range, in one zip file.</span>
+      <div class="grid2"><label for="bkFrom">From<input type="date" id="bkFrom" value="${bulkFrom||fr}"></label><label for="bkTo">To<input type="date" id="bkTo" value="${bulkTo||to}"></label></div>
+      <button class="btn" type="button" id="bkGo">Bulk download</button><p class="nc" id="bkMsg"></p></div>
+    <p>${list.length} ${list.length===1?'night':'nights'} shown${olderNights.length?'':' (the last '+NIGHTS_ON_OPEN+')'}.</p>
     <div class="nights">${list.map(n=>{const sm=n.summary;const isCur=cur&&n.id===cur.id;
       return `<div class="night${isCur?' cur':''}" id="nt-${n.id}">
         <div class="nl"><div class="nt"><strong>${esc(n.label||'—')}</strong>${isCur?'<span class="badge">On screen</span>':''}</div>
@@ -2544,6 +2591,7 @@ function openArchive(){
     ${olderNights.length?'':`<button class="btn alt" type="button" id="arOlder">Show older nights</button>`}
     <button class="ghost" type="button" id="arClose">Close</button>`);
   $('#arClose').onclick=closeSheet;
+  $('#bkGo').onclick=()=>bulkDownload($('#bkFrom').value,$('#bkTo').value);
   const ol=$('#arOlder');if(ol)ol.onclick=async()=>{ol.disabled=true;ol.textContent='Loading…';try{await loadOlderNights();openArchive()}catch(e){toast('Could not load ('+(e.code||'error')+')');ol.disabled=false}};
   $('#panel').onclick=async e=>{const b=e.target.closest('[data-arch]');if(!b)return;const n=allNights().find(x=>x.id===b.dataset.n);if(!n)return;
     if(b.dataset.arch==='open'){try{closeSheet();await openNight(n);window.scrollTo(0,0);toast('Opened '+n.label)}catch(err){toast(err.message)}}
